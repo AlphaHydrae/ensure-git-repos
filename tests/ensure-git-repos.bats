@@ -1,0 +1,167 @@
+#!/usr/bin/env bats
+
+setup() {
+  SCRIPT="${BATS_TEST_DIRNAME}/../ensure-git-repos.sh"
+  cd "$BATS_TEST_TMPDIR"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+}
+
+@test "reports a directory that holds only repositories" {
+  mkdir projects
+  git init --quiet projects/a
+  git init --quiet --bare projects/b.git
+  run "$SCRIPT" projects
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "projects git repos" ]
+  [ "${lines[1]}" = "projects/a git repo" ]
+  [ "${lines[2]}" = "projects/b.git git repo" ]
+  [ "${#lines[@]}" -eq 3 ]
+}
+
+@test "reports what is not in a repository" {
+  mkdir -p projects/notes projects/other/deep
+  git init --quiet projects/a
+  touch projects/file projects/notes/todo projects/other/deep/x
+  run "$SCRIPT" projects
+  [ "$status" -eq 1 ]
+  [ "${lines[0]}" = "projects not only git repos" ]
+  [ "${lines[1]}" = "projects/a git repo" ]
+  [ "${lines[2]}" = "projects/file file not in a repo" ]
+  [ "${lines[3]}" = "projects/notes no git repos" ]
+  [ "${lines[4]}" = "projects/notes/todo file not in a repo" ]
+  [ "${lines[5]}" = "projects/other no git repos" ]
+  [ "${lines[6]}" = "projects/other/deep not searched" ]
+  [ "${#lines[@]}" -eq 7 ]
+}
+
+@test "does not count empty directories and .DS_Store files" {
+  mkdir -p projects/empty projects/only-empty/empty
+  git init --quiet projects/a
+  touch projects/.DS_Store projects/only-empty/.DS_Store
+  run "$SCRIPT" projects
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "projects git repos" ]
+  [ "${lines[2]}" = "projects/empty empty" ]
+  [ "${lines[3]}" = "projects/only-empty empty" ]
+  [ "${lines[4]}" = "projects/only-empty/empty empty" ]
+  [ "${#lines[@]}" -eq 5 ]
+  mkdir empty
+  run "$SCRIPT" empty
+  [ "$status" -eq 0 ]
+  [ "$output" = "empty empty" ]
+}
+
+@test "looks as deep as --depth says" {
+  mkdir -p a/b/c
+  touch a/b/c/file
+  run "$SCRIPT" --depth 0 a
+  [ "$status" -eq 1 ]
+  [ "$output" = "a not searched" ]
+  run "$SCRIPT" --depth=3 a
+  [ "${lines[3]}" = "a/b/c/file file not in a repo" ]
+  run "$SCRIPT" -d 1 a
+  [ "${lines[1]}" = "a/b not searched" ]
+}
+
+@test "leaves what is inside a repository to it, unless it is ignored" {
+  git init --quiet home
+  printf '%s\n' ignored/ >home/.gitignore
+  mkdir -p home/projects/notes home/ignored/notes
+  touch home/projects/notes/todo home/ignored/notes/todo
+  run "$SCRIPT" home/projects
+  [ "$status" -eq 0 ]
+  [ "$output" = "home/projects in a git repo" ]
+  cd home/projects
+  run "$SCRIPT"
+  [ "$output" = ". in a git repo" ]
+  cd ../..
+  run "$SCRIPT" home/ignored
+  [ "$status" -eq 1 ]
+  [ "${lines[0]}" = "home/ignored no git repos" ]
+  [ "${lines[1]}" = "home/ignored/notes no git repos" ]
+  [ "${lines[2]}" = "home/ignored/notes/todo file not in a repo" ]
+}
+
+@test "leaves what is inside a bare repository to it" {
+  git init --quiet --bare bare.git
+  run "$SCRIPT" bare.git/objects bare.git/HEAD
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "bare.git/objects in a git repo" ]
+  [ "${lines[1]}" = "bare.git/HEAD in a git repo" ]
+}
+
+@test "does not follow symbolic links" {
+  mkdir projects
+  git init --quiet repo
+  ln -s ../repo projects/link
+  run "$SCRIPT" projects
+  [ "$status" -eq 1 ]
+  [ "${lines[1]}" = "projects/link file not in a repo" ]
+}
+
+@test "fails on a directory that cannot be read, and goes on with the others" {
+  [ "$(id -u)" -ne 0 ] || skip "root can read any directory"
+  mkdir -p projects/locked
+  git init --quiet projects/repo
+  chmod 000 projects/locked
+  run "$SCRIPT" projects
+  chmod 755 projects/locked
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"cannot read projects/locked"* ]]
+  [[ "$output" == *"projects/locked cannot be read"* ]]
+  [[ "$output" == *"projects/repo git repo"* ]]
+}
+
+@test "lists only what is not in a repository with --quiet" {
+  mkdir -p projects/notes
+  git init --quiet projects/a
+  touch projects/notes/todo
+  run "$SCRIPT" --quiet projects
+  [ "${lines[0]}" = "projects not only git repos" ]
+  [ "${lines[1]}" = "projects/notes no git repos" ]
+  [ "${lines[2]}" = "projects/notes/todo file not in a repo" ]
+  [ "${#lines[@]}" -eq 3 ]
+  run "$SCRIPT" -q projects/a
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+}
+
+@test "checks several directories, with spaces in their names" {
+  mkdir "my projects"
+  git init --quiet "my projects/a b"
+  git init --quiet repo
+  run "$SCRIPT" "my projects/" repo
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "my projects git repos" ]
+  [ "${lines[1]}" = "my projects/a b git repo" ]
+  [ "${lines[2]}" = "repo git repo" ]
+}
+
+@test "fails on a missing directory, and goes on with the others" {
+  git init --quiet repo
+  run "$SCRIPT" missing repo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"missing: no such file or directory"* ]]
+  [[ "$output" == *"repo git repo"* ]]
+}
+
+@test "fails on invalid options" {
+  run "$SCRIPT" --nope
+  [ "$status" -eq 2 ]
+  run "$SCRIPT" --depth x
+  [ "$status" -eq 2 ]
+  run "$SCRIPT" --depth
+  [ "$status" -eq 2 ]
+}
+
+@test "does not color the output when it is not a terminal" {
+  git init --quiet repo
+  run "$SCRIPT" repo
+  [ "$output" = "repo git repo" ]
+}
+
+@test "prints its version" {
+  run "$SCRIPT" --version
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
