@@ -24,6 +24,8 @@ it is:
 
   git repo            a repository, bare or not
   in a git repo       inside a repository, and not ignored by it
+  synced              a symbolic link to what is inside a synced directory,
+                      followed by its target
   git repos           a directory that holds only the above
   not only git repos  a directory that holds some of the above, and other
                       things
@@ -31,21 +33,30 @@ it is:
   not searched        a directory at the depth limit that is not a repository:
                       what it holds is not checked
   empty               a directory that holds nothing (.DS_Store files aside)
-  file not in a repo  a file, or a symbolic link (links are not followed)
+  file not in a repo  a file, or a symbolic link that is not synced (links are
+                      not followed)
   cannot be read      a directory that could not be listed
 
 What is inside repositories (uncommitted changes, ignored files, commits that
 were not pushed) is not checked.
 
+The synced directories, whose content would not be lost with this machine, are
+~/Library/CloudStorage (e.g. Dropbox, Google Drive and OneDrive),
+~/Library/Mobile Documents (iCloud Drive), those of the SYNCED_DIRS environment
+variable (separated by colons), and those of --synced.
+
 Options:
   -d, --depth N   look N levels inside each DIR (default: 2)
-  -q, --quiet     list only what is not in a repository
+  -q, --quiet     list only what is neither in a repository nor synced
+      --synced DIR
+                  also count DIR as synced (can be repeated)
       --no-color  do not use colors (the default when the output is not a
                   terminal, or when NO_COLOR is set)
   -h, --help      show this help, then exit
   -v, --version   print the version, then exit
 
-Exit status: 0 if everything is in repositories, 1 if not, 2 on errors.
+Exit status: 0 if everything is in repositories or synced, 1 if not, 2 on
+errors.
 EOF
 }
 
@@ -56,6 +67,13 @@ fail_usage() {
 }
 
 depth=2
+# Directories whose content is synced elsewhere, e.g. by Dropbox or iCloud
+# Drive, and so would not be lost with this machine.
+synced_dirs=("${HOME}/Library/CloudStorage" "${HOME}/Library/Mobile Documents")
+if [ -n "${SYNCED_DIRS:-}" ]; then
+  IFS=: read -r -a extra_synced <<<"$SYNCED_DIRS"
+  synced_dirs+=("${extra_synced[@]}")
+fi
 quiet=""
 use_color=""
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -79,6 +97,12 @@ while [ $# -gt 0 ]; do
       ;;
     --depth=*) depth="${1#--depth=}" ;;
     -q | --quiet) quiet=1 ;;
+    --synced)
+      [ $# -gt 1 ] || fail_usage "$1 needs a directory"
+      synced_dirs+=("$2")
+      shift
+      ;;
+    --synced=*) synced_dirs+=("${1#--synced=}") ;;
     --no-color) use_color="" ;;
     --)
       shift
@@ -116,8 +140,54 @@ absolute() {
   (cd -- "$1" 2>/dev/null && pwd -P)
 }
 
+# Keeps the physical paths of the synced directories that exist.
+resolve_synced() {
+  local dir path
+  local -a resolved=()
+  for dir in "${synced_dirs[@]}"; do
+    [ -n "$dir" ] || continue
+    path="$(cd -P -- "$dir" 2>/dev/null && pwd -P)" && resolved+=("$path")
+  done
+  synced_dirs=("${resolved[@]}")
+}
+
+# Prints the physical path of what symbolic link <path> points to, following
+# chains of links. Fails if it points to nothing.
+link_target() {
+  local path="$1" target links=0
+  while [ -L "$path" ]; do
+    links=$((links + 1))
+    [ "$links" -le 40 ] || return 1
+    target="$(readlink -- "$path")" || return 1
+    case "$target" in
+      /*) path="$target" ;;
+      *) path="$(dirname -- "$path")/${target}" ;;
+    esac
+  done
+  [ -e "$path" ] || return 1
+  if [ -d "$path" ]; then
+    (cd -P -- "$path" && pwd -P)
+  else
+    target="$(cd -P -- "$(dirname -- "$path")" && pwd -P)" || return 1
+    printf '%s/%s' "$target" "$(basename -- "$path")"
+  fi
+}
+
+# Whether <path> is a symbolic link to something inside a synced directory.
+is_synced() {
+  local target dir
+  [ -L "$1" ] && [ "${#synced_dirs[@]}" -gt 0 ] || return 1
+  target="$(link_target "$1")" || return 1
+  for dir in "${synced_dirs[@]}"; do
+    case "$target" in "$dir" | "$dir"/*) return 0 ;; esac
+  done
+  return 1
+}
+
+resolve_synced
+
 # Prints the line of <path>: what it is, in <color>. With --quiet, prints
-# nothing for what is in a repository. Arguments: <path> <color> <what>.
+# nothing for what is in a repository or synced. Arguments: <path> <color> <what>.
 say() {
   [ -z "$quiet" ] || [ "$2" != "$GREEN" ] || return 0
   printf '%s %s\n' "$1" "$(paint "$2" "$3")"
@@ -157,7 +227,7 @@ in_repo() {
 }
 
 # Checks <path>, <level> levels inside a DIR, and prints its line, then those of
-# what it holds. Returns 0 if it is in a repository, NOT_ONLY_REPOS if not,
+# what it holds. Returns 0 if it is in a repository or synced, NOT_ONLY_REPOS if not,
 # ERROR if something could not be checked, and EMPTY for an empty directory.
 check() {
   local path="$1" level="$2" entry child output="" lines children=0 repos=0
@@ -167,6 +237,10 @@ check() {
   if [ -L "$path" ] || [ ! -d "$path" ]; then
     if in_repo "$path"; then
       say "$path" "$GREEN" "in a git repo"
+      return 0
+    fi
+    if is_synced "$path"; then
+      say "${path} -> $(readlink -- "$path")" "$GREEN" "synced"
       return 0
     fi
     say "$path" "$RED" "file not in a repo"

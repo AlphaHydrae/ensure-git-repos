@@ -4,6 +4,7 @@ setup() {
   SCRIPT="${BATS_TEST_DIRNAME}/../ensure-git-repos.sh"
   cd "$BATS_TEST_TMPDIR"
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  unset SYNCED_DIRS
 }
 
 @test "reports a directory that holds only repositories" {
@@ -97,6 +98,40 @@ setup() {
   run "$SCRIPT" projects
   [ "$status" -eq 1 ]
   [ "${lines[1]}" = "projects/link file not in a repo" ]
+}
+
+@test "counts links to synced directories as safe" {
+  mkdir -p projects synced/notes elsewhere
+  git init --quiet projects/a
+  echo key >synced/key
+  # The synced directory is reached through another link.
+  ln -s synced cloud
+  ln -s ../cloud/notes projects/notes
+  ln -s "${BATS_TEST_TMPDIR}/synced/key" projects/key
+  ln -s ../synced/missing projects/broken
+  run "$SCRIPT" --synced cloud projects
+  [ "$status" -eq 1 ]
+  [ "${lines[0]}" = "projects not only git repos" ]
+  [ "${lines[2]}" = "projects/broken file not in a repo" ]
+  [ "${lines[3]}" = "projects/key -> ${BATS_TEST_TMPDIR}/synced/key synced" ]
+  [ "${lines[4]}" = "projects/notes -> ../cloud/notes synced" ]
+  rm projects/broken
+  SYNCED_DIRS="/nowhere:${BATS_TEST_TMPDIR}/synced" run "$SCRIPT" projects
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "projects git repos" ]
+  run "$SCRIPT" --quiet --synced=synced projects
+  [ "$output" = "" ]
+}
+
+@test "counts the usual sync locations of macOS as synced" {
+  export HOME="${BATS_TEST_TMPDIR}/home"
+  mkdir -p "${HOME}/Library/CloudStorage/Dropbox" "${HOME}/Library/Mobile Documents/x"
+  mkdir projects
+  ln -s "${HOME}/Library/CloudStorage/Dropbox" projects/dropbox
+  ln -s "${HOME}/Library/Mobile Documents/x" projects/icloud
+  run "$SCRIPT" projects
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "projects git repos" ]
 }
 
 @test "fails on a directory that cannot be read, and goes on with the others" {
