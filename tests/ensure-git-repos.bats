@@ -101,7 +101,7 @@ setup() {
   [ "${#lines[@]}" -eq 2 ]
 }
 
-@test "counts links to repositories as safe" {
+@test "counts links to repositories inside the checked directories as safe" {
   mkdir projects
   git init --quiet repo
   git init --quiet --bare bare.git
@@ -113,7 +113,7 @@ setup() {
   ln -s ../repo projects/repo
   # A link to another link.
   ln -s repo projects/repo-again
-  run "$SCRIPT" projects
+  run "$SCRIPT" projects repo bare.git
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "projects git repos" ]
   [ "${lines[1]}" = "projects/bare symlink to git repo -> ../bare.git" ]
@@ -121,10 +121,38 @@ setup() {
   [ "${lines[3]}" = "projects/file symlink to git repo -> ../repo/dir/file" ]
   [ "${lines[4]}" = "projects/repo symlink to git repo -> ../repo" ]
   [ "${lines[5]}" = "projects/repo-again symlink to git repo -> repo" ]
-  [ "${#lines[@]}" -eq 6 ]
-  run "$SCRIPT" --quiet projects
+  [ "${#lines[@]}" -eq 8 ]
+  run "$SCRIPT" --quiet projects repo bare.git
   [ "$status" -eq 0 ]
   [ "$output" = "" ]
+}
+
+@test "does not count links to repositories elsewhere as safe" {
+  mkdir projects
+  git init --quiet projects/a
+  # Its name starts with that of the checked directory.
+  git init --quiet projects-old
+  touch projects-old/file
+  ln -s a projects/inside
+  ln -s ../projects-old projects/outside
+  ln -s ../projects-old/file projects/outside-file
+  # A link to a link that leaves the checked directory.
+  ln -s outside projects/through
+  run "$SCRIPT" --quiet projects
+  [ "$status" -eq 1 ]
+  [ "${lines[0]}" = "projects not only git repos" ]
+  [ "${lines[1]}" = "projects/outside symlink to outside git repo -> ../projects-old" ]
+  [ "${lines[2]}" = "projects/outside-file symlink to outside git repo -> ../projects-old/file" ]
+  [ "${lines[3]}" = "projects/through symlink to outside git repo -> outside" ]
+  [ "${#lines[@]}" -eq 4 ]
+  # The same from inside the directory, and with a link as the DIR.
+  cd projects
+  run "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"inside symlink to git repo -> a"* ]]
+  run "$SCRIPT" outside/
+  [ "$status" -eq 1 ]
+  [ "$output" = "outside symlink to outside git repo -> ../projects-old" ]
 }
 
 @test "does not count links to what a repository ignores as safe" {
@@ -171,7 +199,7 @@ setup() {
   ln -s "${HOME}-other" projects/other
   ln -s "${HOME}/repo" projects/repo
   ln -s "${HOME}/synced" projects/synced
-  run "$SCRIPT" --synced "${HOME}/synced" projects
+  run "$SCRIPT" --synced "${HOME}/synced" projects "${HOME}/repo" "${HOME}-other"
   [ "$status" -eq 0 ]
   [ "${lines[1]}" = "projects/other symlink to git repo -> ${HOME}-other" ]
   [ "${lines[2]}" = "projects/repo symlink to git repo -> ~/repo" ]

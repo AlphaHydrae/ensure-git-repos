@@ -30,8 +30,11 @@ it is:
                       followed by its target
   symlink to git repo
                       a symbolic link to a repository, or to what is inside one
-                      and not ignored by it, followed by its target (which may
-                      be outside of each DIR)
+                      and not ignored by it, followed by its target, which is
+                      inside a DIR
+  symlink to outside git repo
+                      the same, but the target is outside of every DIR: check
+                      that repository too
   git repos           a directory that holds only the above
   not only git repos  a directory that holds some of the above, and other
                       things
@@ -57,7 +60,7 @@ variable (separated by colons), and those of --synced.
 Options:
   -d, --depth N   look N levels inside each DIR (default: 2)
   -q, --quiet     list only what is neither in a repository nor synced, nor a
-                  link to either
+                  safe link (synced, or to a git repo inside a DIR)
       --synced DIR
                   also count DIR as synced (can be repeated)
       --no-color  do not use colors (the default when the output is not a
@@ -65,8 +68,8 @@ Options:
   -h, --help      show this help, then exit
   -v, --version   print the version, then exit
 
-Exit status: 0 if everything is in repositories or synced, or links to either,
-1 if not, 2 on errors.
+Exit status: 0 if everything is in repositories or synced, or a safe link, 1 if
+not, 2 on errors.
 EOF
 }
 
@@ -183,15 +186,23 @@ link_target() {
   fi
 }
 
-# Whether <path> is a symbolic link to something inside a synced directory.
-is_synced() {
-  local target dir
-  [ -L "$1" ] && [ "${#synced_dirs[@]}" -gt 0 ] || return 1
-  target="$(link_target "$1")" || return 1
-  for dir in "${synced_dirs[@]}"; do
-    case "$target" in "$dir" | "$dir"/*) return 0 ;; esac
+# Whether physical path <path> is one of <dir>..., or inside one. Arguments:
+# <path> [<dir>]...
+is_inside() {
+  local path="$1" dir
+  shift
+  for dir in "$@"; do
+    case "${path}/" in "${dir%/}"/*) return 0 ;; esac
   done
   return 1
+}
+
+# Whether <path> is a symbolic link to something inside a synced directory.
+is_synced() {
+  local target
+  [ -L "$1" ] || return 1
+  target="$(link_target "$1")" || return 1
+  is_inside "$target" "${synced_dirs[@]}"
 }
 
 resolve_synced
@@ -211,7 +222,7 @@ display_target() {
 
 # Prints the line of <path>: what it is, in <color>, then the target of a link,
 # if given. With --quiet, prints nothing for what is in a repository or synced,
-# or links to either. Arguments: <path> <color> <what> [<target>].
+# or safe links. Arguments: <path> <color> <what> [<target>].
 say() {
   if [ -n "$quiet" ]; then
     case "$2" in "$GREEN" | "$CYAN") return 0 ;; esac
@@ -263,10 +274,17 @@ is_repo_link() {
   is_repo "$target" || in_repo "$target"
 }
 
+# Whether symbolic link <path> points to something inside a DIR.
+is_searched() {
+  local target
+  target="$(link_target "$1")" || return 1
+  is_inside "$target" "${searched_dirs[@]}"
+}
+
 # Checks <path>, <level> levels inside a DIR, and prints its line, then those of
-# what it holds. Returns 0 if it is in a repository or synced, or a link to
-# either, NOT_ONLY_REPOS if not, ERROR if something could not be checked, and
-# EMPTY for an empty directory.
+# what it holds. Returns 0 if it is in a repository or synced, or a safe link,
+# NOT_ONLY_REPOS if not, ERROR if something could not be checked, and EMPTY for
+# an empty directory.
 check() {
   local path="$1" level="$2" entry child output="" lines children=0 repos=0
   local status=0 result
@@ -282,8 +300,13 @@ check() {
       return 0
     fi
     if is_repo_link "$path"; then
-      say "$path" "$CYAN" "symlink to git repo" "$(display_target "$path")"
-      return 0
+      if is_searched "$path"; then
+        say "$path" "$CYAN" "symlink to git repo" "$(display_target "$path")"
+        return 0
+      fi
+      say "$path" "$RED" "symlink to outside git repo" \
+        "$(display_target "$path")"
+      return "$NOT_ONLY_REPOS"
     fi
     if [ ! -L "$path" ]; then
       say "$path" "$RED" "file not in a repo"
@@ -363,6 +386,14 @@ check() {
 
 scratch="$(mktemp "${TMPDIR:-/tmp}/$(basename "$0").XXXXXX")" || exit "$ERROR"
 trap 'rm -f -- "$scratch"' EXIT
+
+# The physical paths of the DIRs. Those that are links are not followed.
+searched_dirs=()
+for dir in "$@"; do
+  while [ "${dir%/}" != "$dir" ] && [ -n "${dir%/}" ]; do dir="${dir%/}"; done
+  [ ! -L "$dir" ] || continue
+  path="$(absolute "$dir")" && searched_dirs+=("$path")
+done
 
 exit_status=0
 for dir in "$@"; do
