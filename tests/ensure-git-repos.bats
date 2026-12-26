@@ -116,11 +116,11 @@ setup() {
   run "$SCRIPT" projects
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "projects git repos" ]
-  [ "${lines[1]}" = "projects/bare -> ../bare.git symlink to git repo" ]
-  [ "${lines[2]}" = "projects/dir -> ${BATS_TEST_TMPDIR}/repo/dir symlink to git repo" ]
-  [ "${lines[3]}" = "projects/file -> ../repo/dir/file symlink to git repo" ]
-  [ "${lines[4]}" = "projects/repo -> ../repo symlink to git repo" ]
-  [ "${lines[5]}" = "projects/repo-again -> repo symlink to git repo" ]
+  [ "${lines[1]}" = "projects/bare symlink to git repo -> ../bare.git" ]
+  [ "${lines[2]}" = "projects/dir symlink to git repo -> ${BATS_TEST_TMPDIR}/repo/dir" ]
+  [ "${lines[3]}" = "projects/file symlink to git repo -> ../repo/dir/file" ]
+  [ "${lines[4]}" = "projects/repo symlink to git repo -> ../repo" ]
+  [ "${lines[5]}" = "projects/repo-again symlink to git repo -> repo" ]
   [ "${#lines[@]}" -eq 6 ]
   run "$SCRIPT" --quiet projects
   [ "$status" -eq 0 ]
@@ -153,14 +153,29 @@ setup() {
   [ "$status" -eq 1 ]
   [ "${lines[0]}" = "projects not only git repos" ]
   [ "${lines[2]}" = "projects/broken file not in a repo" ]
-  [ "${lines[3]}" = "projects/key -> ${BATS_TEST_TMPDIR}/synced/key synced" ]
-  [ "${lines[4]}" = "projects/notes -> ../cloud/notes synced" ]
+  [ "${lines[3]}" = "projects/key synced -> ${BATS_TEST_TMPDIR}/synced/key" ]
+  [ "${lines[4]}" = "projects/notes synced -> ../cloud/notes" ]
   rm projects/broken
   SYNCED_DIRS="/nowhere:${BATS_TEST_TMPDIR}/synced" run "$SCRIPT" projects
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "projects git repos" ]
   run "$SCRIPT" --quiet --synced=synced projects
   [ "$output" = "" ]
+}
+
+@test "shows the home directory as ~ in the targets of links" {
+  export HOME="${BATS_TEST_TMPDIR}/home"
+  mkdir -p "${HOME}/synced" projects
+  git init --quiet "${HOME}/repo"
+  git init --quiet "${HOME}-other"
+  ln -s "${HOME}-other" projects/other
+  ln -s "${HOME}/repo" projects/repo
+  ln -s "${HOME}/synced" projects/synced
+  run "$SCRIPT" --synced "${HOME}/synced" projects
+  [ "$status" -eq 0 ]
+  [ "${lines[1]}" = "projects/other symlink to git repo -> ${HOME}-other" ]
+  [ "${lines[2]}" = "projects/repo symlink to git repo -> ~/repo" ]
+  [ "${lines[3]}" = "projects/synced synced -> ~/synced" ]
 }
 
 @test "counts the usual sync locations of macOS as synced" {

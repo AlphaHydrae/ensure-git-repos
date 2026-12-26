@@ -4,6 +4,7 @@
 
 set -o pipefail
 
+readonly DIM=2
 readonly RED=31
 readonly GREEN=32
 readonly YELLOW=33
@@ -192,14 +193,29 @@ is_synced() {
 
 resolve_synced
 
-# Prints the line of <path>: what it is, in <color>. With --quiet, prints
-# nothing for what is in a repository or synced, or links to either. Arguments:
-# <path> <color> <what>.
+# Prints the target of symbolic link <path>, as the link has it but with ~ for
+# the home directory.
+display_target() {
+  local target home="${HOME%/}"
+  target="$(readlink -- "$1")"
+  if [ -n "$home" ]; then
+    case "$target" in
+      "$home" | "$home"/*) target="~${target#"$home"}" ;;
+    esac
+  fi
+  printf '%s' "$target"
+}
+
+# Prints the line of <path>: what it is, in <color>, then the target of a link,
+# if given. With --quiet, prints nothing for what is in a repository or synced,
+# or links to either. Arguments: <path> <color> <what> [<target>].
 say() {
   if [ -n "$quiet" ]; then
     case "$2" in "$GREEN" | "$CYAN") return 0 ;; esac
   fi
-  printf '%s %s\n' "$1" "$(paint "$2" "$3")"
+  printf '%s %s' "$1" "$(paint "$2" "$3")"
+  [ -z "${4:-}" ] || printf ' %s' "$(paint "$DIM" "-> $4")"
+  printf '\n'
 }
 
 # Whether directory <dir> is a repository: the top of a worktree, or a bare
@@ -259,11 +275,11 @@ check() {
       return 0
     fi
     if is_synced "$path"; then
-      say "${path} -> $(readlink -- "$path")" "$GREEN" "synced"
+      say "$path" "$GREEN" "synced" "$(display_target "$path")"
       return 0
     fi
     if is_repo_link "$path"; then
-      say "${path} -> $(readlink -- "$path")" "$CYAN" "symlink to git repo"
+      say "$path" "$CYAN" "symlink to git repo" "$(display_target "$path")"
       return 0
     fi
     say "$path" "$RED" "file not in a repo"
