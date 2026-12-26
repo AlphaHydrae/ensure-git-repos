@@ -92,12 +92,52 @@ setup() {
 }
 
 @test "does not follow symbolic links" {
-  mkdir projects
-  git init --quiet repo
-  ln -s ../repo projects/link
+  mkdir projects elsewhere
+  touch elsewhere/file
+  ln -s ../elsewhere projects/link
   run "$SCRIPT" projects
   [ "$status" -eq 1 ]
   [ "${lines[1]}" = "projects/link file not in a repo" ]
+  [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "counts links to repositories as safe" {
+  mkdir projects
+  git init --quiet repo
+  git init --quiet --bare bare.git
+  mkdir repo/dir
+  touch repo/dir/file
+  ln -s ../bare.git projects/bare
+  ln -s "${BATS_TEST_TMPDIR}/repo/dir" projects/dir
+  ln -s ../repo/dir/file projects/file
+  ln -s ../repo projects/repo
+  # A link to another link.
+  ln -s repo projects/repo-again
+  run "$SCRIPT" projects
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "projects git repos" ]
+  [ "${lines[1]}" = "projects/bare -> ../bare.git symlink to git repo" ]
+  [ "${lines[2]}" = "projects/dir -> ${BATS_TEST_TMPDIR}/repo/dir symlink to git repo" ]
+  [ "${lines[3]}" = "projects/file -> ../repo/dir/file symlink to git repo" ]
+  [ "${lines[4]}" = "projects/repo -> ../repo symlink to git repo" ]
+  [ "${lines[5]}" = "projects/repo-again -> repo symlink to git repo" ]
+  [ "${#lines[@]}" -eq 6 ]
+  run "$SCRIPT" --quiet projects
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+}
+
+@test "does not count links to what a repository ignores as safe" {
+  mkdir projects
+  git init --quiet repo
+  echo secret >repo/.gitignore
+  touch repo/secret
+  ln -s ../repo/secret projects/secret
+  ln -s ../repo/missing projects/broken
+  run "$SCRIPT" projects
+  [ "$status" -eq 1 ]
+  [ "${lines[1]}" = "projects/broken file not in a repo" ]
+  [ "${lines[2]}" = "projects/secret file not in a repo" ]
 }
 
 @test "counts links to synced directories as safe" {

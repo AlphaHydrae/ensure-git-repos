@@ -14,7 +14,8 @@ ensure-git-repos [OPTION]... [DIR]...
 
 Options:
   -d, --depth N   look N levels inside each DIR (default: 2)
-  -q, --quiet     list only what is neither in a repository nor synced
+  -q, --quiet     list only what is neither in a repository nor synced, nor a
+                  link to either
       --synced DIR
                   also count DIR as synced (can be repeated)
       --no-color  do not use colors
@@ -22,9 +23,9 @@ Options:
   -v, --version   print the version, then exit
 ```
 
-Symbolic links to synced directories (e.g. Dropbox or iCloud Drive) count as
-safe. Run `ensure-git-repos --help` for which directories are synced, and what
-each line of the output means.
+Symbolic links to repositories, and to synced directories (e.g. Dropbox or
+iCloud Drive), count as safe. Run `ensure-git-repos --help` for which
+directories are synced, and what each line of the output means.
 
 
 

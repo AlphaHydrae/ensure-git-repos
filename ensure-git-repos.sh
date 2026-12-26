@@ -7,6 +7,7 @@ set -o pipefail
 readonly RED=31
 readonly GREEN=32
 readonly YELLOW=33
+readonly CYAN=36
 readonly VERSION=2.0.0
 readonly NOT_ONLY_REPOS=1
 readonly ERROR=2
@@ -26,6 +27,10 @@ it is:
   in a git repo       inside a repository, and not ignored by it
   synced              a symbolic link to what is inside a synced directory,
                       followed by its target
+  symlink to git repo
+                      a symbolic link to a repository, or to what is inside one
+                      and not ignored by it, followed by its target (which may
+                      be outside of each DIR)
   git repos           a directory that holds only the above
   not only git repos  a directory that holds some of the above, and other
                       things
@@ -33,8 +38,8 @@ it is:
   not searched        a directory at the depth limit that is not a repository:
                       what it holds is not checked
   empty               a directory that holds nothing (.DS_Store files aside)
-  file not in a repo  a file, or a symbolic link that is not synced (links are
-                      not followed)
+  file not in a repo  a file, or a symbolic link to anything else (the content
+                      of linked directories is not checked)
   cannot be read      a directory that could not be listed
 
 What is inside repositories (uncommitted changes, ignored files, commits that
@@ -47,7 +52,8 @@ variable (separated by colons), and those of --synced.
 
 Options:
   -d, --depth N   look N levels inside each DIR (default: 2)
-  -q, --quiet     list only what is neither in a repository nor synced
+  -q, --quiet     list only what is neither in a repository nor synced, nor a
+                  link to either
       --synced DIR
                   also count DIR as synced (can be repeated)
       --no-color  do not use colors (the default when the output is not a
@@ -55,8 +61,8 @@ Options:
   -h, --help      show this help, then exit
   -v, --version   print the version, then exit
 
-Exit status: 0 if everything is in repositories or synced, 1 if not, 2 on
-errors.
+Exit status: 0 if everything is in repositories or synced, or links to either,
+1 if not, 2 on errors.
 EOF
 }
 
@@ -187,9 +193,12 @@ is_synced() {
 resolve_synced
 
 # Prints the line of <path>: what it is, in <color>. With --quiet, prints
-# nothing for what is in a repository or synced. Arguments: <path> <color> <what>.
+# nothing for what is in a repository or synced, or links to either. Arguments:
+# <path> <color> <what>.
 say() {
-  [ -z "$quiet" ] || [ "$2" != "$GREEN" ] || return 0
+  if [ -n "$quiet" ]; then
+    case "$2" in "$GREEN" | "$CYAN") return 0 ;; esac
+  fi
   printf '%s %s\n' "$1" "$(paint "$2" "$3")"
 }
 
@@ -226,9 +235,19 @@ in_repo() {
   [ $? -eq 1 ]
 }
 
+# Whether <path> is a symbolic link to a repository, or to what is inside one
+# and not ignored by it.
+is_repo_link() {
+  local target
+  [ -L "$1" ] || return 1
+  target="$(link_target "$1")" || return 1
+  is_repo "$target" || in_repo "$target"
+}
+
 # Checks <path>, <level> levels inside a DIR, and prints its line, then those of
-# what it holds. Returns 0 if it is in a repository or synced, NOT_ONLY_REPOS if not,
-# ERROR if something could not be checked, and EMPTY for an empty directory.
+# what it holds. Returns 0 if it is in a repository or synced, or a link to
+# either, NOT_ONLY_REPOS if not, ERROR if something could not be checked, and
+# EMPTY for an empty directory.
 check() {
   local path="$1" level="$2" entry child output="" lines children=0 repos=0
   local status=0 result
@@ -241,6 +260,10 @@ check() {
     fi
     if is_synced "$path"; then
       say "${path} -> $(readlink -- "$path")" "$GREEN" "synced"
+      return 0
+    fi
+    if is_repo_link "$path"; then
+      say "${path} -> $(readlink -- "$path")" "$CYAN" "symlink to git repo"
       return 0
     fi
     say "$path" "$RED" "file not in a repo"
