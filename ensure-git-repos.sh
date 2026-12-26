@@ -39,8 +39,11 @@ it is:
   not searched        a directory at the depth limit that is not a repository:
                       what it holds is not checked
   empty               a directory that holds nothing (.DS_Store files aside)
-  file not in a repo  a file, or a symbolic link to anything else (the content
-                      of linked directories is not checked)
+  file not in a repo  a file
+  symlink not to a repo
+                      a symbolic link to anything else, followed by its target
+                      (the content of linked directories is not checked)
+  broken symlink      a symbolic link to nothing, followed by its target
   cannot be read      a directory that could not be listed
 
 What is inside repositories (uncommitted changes, ignored files, commits that
@@ -282,7 +285,13 @@ check() {
       say "$path" "$CYAN" "symlink to git repo" "$(display_target "$path")"
       return 0
     fi
-    say "$path" "$RED" "file not in a repo"
+    if [ ! -L "$path" ]; then
+      say "$path" "$RED" "file not in a repo"
+    elif [ -e "$path" ]; then
+      say "$path" "$RED" "symlink not to a repo" "$(display_target "$path")"
+    else
+      say "$path" "$RED" "broken symlink" "$(display_target "$path")"
+    fi
     return "$NOT_ONLY_REPOS"
   fi
   if is_repo "$path"; then

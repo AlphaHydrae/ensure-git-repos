@@ -97,7 +97,7 @@ setup() {
   ln -s ../elsewhere projects/link
   run "$SCRIPT" projects
   [ "$status" -eq 1 ]
-  [ "${lines[1]}" = "projects/link file not in a repo" ]
+  [ "${lines[1]}" = "projects/link symlink not to a repo -> ../elsewhere" ]
   [ "${#lines[@]}" -eq 2 ]
 }
 
@@ -136,8 +136,8 @@ setup() {
   ln -s ../repo/missing projects/broken
   run "$SCRIPT" projects
   [ "$status" -eq 1 ]
-  [ "${lines[1]}" = "projects/broken file not in a repo" ]
-  [ "${lines[2]}" = "projects/secret file not in a repo" ]
+  [ "${lines[1]}" = "projects/broken broken symlink -> ../repo/missing" ]
+  [ "${lines[2]}" = "projects/secret symlink not to a repo -> ../repo/secret" ]
 }
 
 @test "counts links to synced directories as safe" {
@@ -152,7 +152,7 @@ setup() {
   run "$SCRIPT" --synced cloud projects
   [ "$status" -eq 1 ]
   [ "${lines[0]}" = "projects not only git repos" ]
-  [ "${lines[2]}" = "projects/broken file not in a repo" ]
+  [ "${lines[2]}" = "projects/broken broken symlink -> ../synced/missing" ]
   [ "${lines[3]}" = "projects/key synced -> ${BATS_TEST_TMPDIR}/synced/key" ]
   [ "${lines[4]}" = "projects/notes synced -> ../cloud/notes" ]
   rm projects/broken
